@@ -233,6 +233,7 @@ partial class ObservablePropertyGenerator
             token.ThrowIfCancellationRequested();
 
             using ImmutableArrayBuilder<string> propertyChangedNames = ImmutableArrayBuilder<string>.Rent();
+            using ImmutableArrayBuilder<string> childPropertyChangedNames = ImmutableArrayBuilder<string>.Rent();
             using ImmutableArrayBuilder<string> notifiedCommandNames = ImmutableArrayBuilder<string>.Rent();
             using ImmutableArrayBuilder<AttributeInfo> forwardedAttributes = ImmutableArrayBuilder<AttributeInfo>.Rent();
 
@@ -283,7 +284,7 @@ partial class ObservablePropertyGenerator
                 token.ThrowIfCancellationRequested();
 
                 // Gather dependent property and command names
-                if (TryGatherDependentPropertyChangedNames(memberSymbol, attributeData, in propertyChangedNames, in builder) ||
+                if (TryGatherDependentPropertyChangedNames(memberSymbol, attributeData, in propertyChangedNames, in childPropertyChangedNames, in builder) ||
                     TryGatherDependentCommandNames(memberSymbol, attributeData, in notifiedCommandNames, in builder))
                 {
                     continue;
@@ -375,6 +376,12 @@ partial class ObservablePropertyGenerator
                 true => effectivePropertyChangedNames,
                 false => ImmutableArray<string>.Empty
             };
+            ImmutableArray<string> effectiveChildPropertyChangedNames = childPropertyChangedNames.ToImmutable();
+            ImmutableArray<string> effectiveChildPropertyChangingNames = shouldInvokeOnPropertyChanging switch
+            {
+                true => effectiveChildPropertyChangedNames,
+                false => ImmutableArray<string>.Empty
+            };
 
             token.ThrowIfCancellationRequested();
 
@@ -408,6 +415,8 @@ partial class ObservablePropertyGenerator
                 setterAccessibility,
                 effectivePropertyChangingNames,
                 effectivePropertyChangedNames,
+                effectiveChildPropertyChangingNames,
+                effectiveChildPropertyChangedNames,
                 notifiedCommandNames.ToImmutable(),
                 notifyRecipients,
                 notifyDataErrorInfo,
@@ -473,12 +482,14 @@ partial class ObservablePropertyGenerator
         /// <param name="memberSymbol">The input <see cref="ISymbol"/> instance to process.</param>
         /// <param name="attributeData">The <see cref="AttributeData"/> instance for <paramref name="memberSymbol"/>.</param>
         /// <param name="propertyChangedNames">The target collection of dependent property names to populate.</param>
+        /// <param name="childPropertyChangedNames">The target collection of dependent property names to populate when also dependent on child properties.</param>
         /// <param name="diagnostics">The current collection of gathered diagnostics.</param>
         /// <returns>Whether or not <paramref name="attributeData"/> was an attribute containing any dependent properties.</returns>
         private static bool TryGatherDependentPropertyChangedNames(
             ISymbol memberSymbol,
             AttributeData attributeData,
             in ImmutableArrayBuilder<string> propertyChangedNames,
+            in ImmutableArrayBuilder<string> childPropertyChangedNames,
             in ImmutableArrayBuilder<DiagnosticInfo> diagnostics)
         {
             // Validates a property name using existing properties
@@ -514,6 +525,12 @@ partial class ObservablePropertyGenerator
                         (IsPropertyNameValid(dependentPropertyName) ||
                          IsPropertyNameValidWithGeneratedMembers(dependentPropertyName)))
                     {
+                        bool notifyOnChild = attributeData.GetNamedArgument<bool>("NotifyOnChildPropertyChanged");
+                        if (notifyOnChild)
+                        {
+                            childPropertyChangedNames.Add(dependentPropertyName);
+                        }
+
                         propertyChangedNames.Add(dependentPropertyName);
                     }
                     else
@@ -1140,7 +1157,7 @@ partial class ObservablePropertyGenerator
             {
                 getterFieldIdentifierName = "field";
                 getterFieldExpression = setterFieldExpression = IdentifierName(getterFieldIdentifierName);
-            }    
+            }
             else if (propertyInfo.FieldName == "value")
             {
                 // In case the backing field is exactly named "value", we need to add the "this." prefix to ensure that comparisons and assignments
@@ -1225,6 +1242,46 @@ partial class ObservablePropertyGenerator
                             IdentifierName(propertyName))))));
             }
 
+            if (propertyInfo.ChildPropertyChangingNames.Any())
+            {
+                setterStatements.Add(
+                    IfStatement(
+                        IsPatternExpression(
+                            setterFieldExpression,
+                            DeclarationPattern(
+                                IdentifierName("global::System.ComponentModel.INotifyPropertyChanging"),
+                                SingleVariableDesignation(Identifier("notifyChangingOld")))),
+                        Block(
+                            ExpressionStatement(
+                                AssignmentExpression(
+                                    SyntaxKind.SubtractAssignmentExpression,
+                                    MemberAccessExpression(
+                                        SyntaxKind.SimpleMemberAccessExpression,
+                                        IdentifierName("notifyChangingOld"),
+                                        IdentifierName("PropertyChanging")),
+                                    IdentifierName("OnChildPropertyChanging"))))));
+            }
+
+            if (propertyInfo.ChildPropertyChangedNames.Any())
+            {
+                setterStatements.Add(
+                    IfStatement(
+                        IsPatternExpression(
+                            setterFieldExpression,
+                            DeclarationPattern(
+                                IdentifierName("global::System.ComponentModel.INotifyPropertyChanged"),
+                                SingleVariableDesignation(Identifier("notifyChangedOld")))),
+                        Block(
+                            ExpressionStatement(
+                                AssignmentExpression(
+                                    SyntaxKind.SubtractAssignmentExpression,
+                                    MemberAccessExpression(
+                                        SyntaxKind.SimpleMemberAccessExpression,
+                                        IdentifierName("notifyChangedOld"),
+                                        IdentifierName("PropertyChanged")),
+                                    IdentifierName("OnChildPropertyChanged"))))));
+            }
+
             // Add the assignment statement:
             //
             // <FIELD_EXPRESSION> = value;
@@ -1234,6 +1291,46 @@ partial class ObservablePropertyGenerator
                         SyntaxKind.SimpleAssignmentExpression,
                         setterFieldExpression,
                         IdentifierName("value"))));
+
+            if (propertyInfo.ChildPropertyChangingNames.Any())
+            {
+                setterStatements.Add(
+                    IfStatement(
+                        IsPatternExpression(
+                            setterFieldExpression,
+                            DeclarationPattern(
+                                IdentifierName("global::System.ComponentModel.INotifyPropertyChanging"),
+                                SingleVariableDesignation(Identifier("notifyChangingNew")))),
+                        Block(
+                            ExpressionStatement(
+                                AssignmentExpression(
+                                    SyntaxKind.AddAssignmentExpression,
+                                    MemberAccessExpression(
+                                        SyntaxKind.SimpleMemberAccessExpression,
+                                        IdentifierName("notifyChangingNew"),
+                                        IdentifierName("PropertyChanging")),
+                                    IdentifierName("OnChildPropertyChanging"))))));
+            }
+
+            if (propertyInfo.ChildPropertyChangedNames.Any())
+            {
+                setterStatements.Add(
+                    IfStatement(
+                        IsPatternExpression(
+                            setterFieldExpression,
+                            DeclarationPattern(
+                                IdentifierName("global::System.ComponentModel.INotifyPropertyChanged"),
+                                SingleVariableDesignation(Identifier("notifyChangedNew")))),
+                        Block(
+                            ExpressionStatement(
+                                AssignmentExpression(
+                                    SyntaxKind.AddAssignmentExpression,
+                                    MemberAccessExpression(
+                                        SyntaxKind.SimpleMemberAccessExpression,
+                                        IdentifierName("notifyChangedNew"),
+                                        IdentifierName("PropertyChanged")),
+                                    IdentifierName("OnChildPropertyChanged"))))));
+            }
 
             // If validation is requested, add a call to ValidateProperty:
             //
@@ -1306,6 +1403,60 @@ partial class ObservablePropertyGenerator
                             Argument(IdentifierName("__oldValue")),
                             Argument(IdentifierName("value")),
                             Argument(LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(propertyInfo.PropertyName))))));
+            }
+
+            // Add local PropertyChanging handler for child properties
+            if (propertyInfo.ChildPropertyChangingNames.Any())
+            {
+                setterStatements.Add(
+                    LocalFunctionStatement(
+                        PredefinedType(Token(SyntaxKind.VoidKeyword)),
+                        Identifier("OnChildPropertyChanging"))
+                    .AddParameterListParameters(
+                        Parameter(Identifier("sender"))
+                            .WithType(NullableType(PredefinedType(Token(SyntaxKind.ObjectKeyword)))),
+                        Parameter(Identifier("args"))
+                            .WithType(IdentifierName("global::System.ComponentModel.PropertyChangingEventArgs")))
+                    .WithBody(Block(
+                        SyntaxFactory.List(propertyInfo.ChildPropertyChangingNames.Select(static pn =>
+                            (StatementSyntax)ExpressionStatement(
+                                InvocationExpression(IdentifierName("OnPropertyChanging"))
+                                .AddArgumentListArguments(
+                                    Argument(MemberAccessExpression(
+                                        SyntaxKind.SimpleMemberAccessExpression,
+                                        IdentifierName("global::CommunityToolkit.Mvvm.ComponentModel.__Internals.__KnownINotifyPropertyChangingArgs"),
+                                        IdentifierName(pn)))
+                                )
+                            )))
+                    ))
+                );
+            }
+
+            // Add local PropertyChanged handler for child properties
+            if (propertyInfo.ChildPropertyChangedNames.Any())
+            {
+                setterStatements.Add(
+                    LocalFunctionStatement(
+                        PredefinedType(Token(SyntaxKind.VoidKeyword)),
+                        Identifier("OnChildPropertyChanged"))
+                    .AddParameterListParameters(
+                        Parameter(Identifier("sender"))
+                            .WithType(NullableType(PredefinedType(Token(SyntaxKind.ObjectKeyword)))),
+                        Parameter(Identifier("args"))
+                            .WithType(IdentifierName("global::System.ComponentModel.PropertyChangedEventArgs")))
+                    .WithBody(Block(
+                        SyntaxFactory.List(propertyInfo.ChildPropertyChangedNames.Select(static pn =>
+                            (StatementSyntax)ExpressionStatement(
+                                InvocationExpression(IdentifierName("OnPropertyChanged"))
+                                .AddArgumentListArguments(
+                                    Argument(MemberAccessExpression(
+                                        SyntaxKind.SimpleMemberAccessExpression,
+                                        IdentifierName("global::CommunityToolkit.Mvvm.ComponentModel.__Internals.__KnownINotifyPropertyChangedArgs"),
+                                        IdentifierName(pn)))
+                                )
+                            )))
+                    ))
+                );
             }
 
             // Get the property type syntax

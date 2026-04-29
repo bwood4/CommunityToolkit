@@ -21,6 +21,8 @@ namespace CommunityToolkit.Mvvm.SourceGenerators.ComponentModel.Models;
 /// <param name="SetterAccessibility">The accessibility of the <see langword="set"/> accessor.</param>
 /// <param name="PropertyChangingNames">The sequence of property changing properties to notify.</param>
 /// <param name="PropertyChangedNames">The sequence of property changed properties to notify.</param>
+/// <param name="ChildPropertyChangingNames">The sequence of property changed properties to notify on child property changed.</param>
+/// <param name="ChildPropertyChangedNames">The sequence of property changed properties to notify on child property changed.</param>
 /// <param name="NotifiedCommandNames">The sequence of commands to notify.</param>
 /// <param name="NotifyPropertyChangedRecipients">Whether or not the generated property also broadcasts changes.</param>
 /// <param name="NotifyDataErrorInfo">Whether or not the generated property also validates its value.</param>
@@ -40,6 +42,8 @@ internal sealed record PropertyInfo(
     Accessibility SetterAccessibility,
     EquatableArray<string> PropertyChangingNames,
     EquatableArray<string> PropertyChangedNames,
+    EquatableArray<string> ChildPropertyChangingNames,
+    EquatableArray<string> ChildPropertyChangedNames,
     EquatableArray<string> NotifiedCommandNames,
     bool NotifyPropertyChangedRecipients,
     bool NotifyDataErrorInfo,

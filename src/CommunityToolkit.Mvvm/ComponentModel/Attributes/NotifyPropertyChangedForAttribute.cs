@@ -111,4 +111,10 @@ public sealed class NotifyPropertyChangedForAttribute : Attribute
     /// Gets the property names to also notify when the annotated property changes.
     /// </summary>
     public string[] PropertyNames { get; }
+
+    /// <summary>
+    /// Indicates whether the properties specified by <see cref="PropertyNames"/> should also be notified 
+    /// when a child property of the annotated property changes.
+    /// </summary>
+    public bool NotifyOnChildPropertyChanged { get; set; }
 }
